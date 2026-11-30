@@ -247,11 +247,11 @@ def _story_questions(seed: dict, trace: dict) -> list[tuple[str, str]]:
     customer_of = dict(trace["shipments"])
     customers = sorted({customer_name[customer_of[unit[2]]] for unit in lot_units})
     return [
-        (f"Which supplier provided the seal lot used to build serial unit {serial}?",
+        (f"Which supplier provided the Seal material lot consumed by the production batch that built serial unit {serial}?",
          f"{supplier_name[supplier_id]} (seal lot {seal_lot})"),
         (f"How many serial units were built in production batches that consumed seal lot {seal_lot}?",
          f"{len(lot_units)} serial units"),
-        (f"Which customers received serial units built from seal lot {seal_lot}?",
+        (f"What are the names of the customers that received serial units built from seal lot {seal_lot}?",
          f"{len(customers)} customers: {', '.join(customers)}"),
     ]
 
