@@ -369,7 +369,7 @@ const FABRICIQ_QUERIES: Record<string, { q: string; expect: string; hint: string
 // printed by demos/manufacturing-qc/fabriciq/_build_iq.py; 3 relationships = Medium-hard, 4+ = Hard.
 const FABRICIQ_STORY_QUERIES: Record<string, (typeof FABRICIQ_QUERIES)[string]> = {
   "manufacturing-qc": [
-    { level: "Hard", q: "Which supplier provided the Seal material lot consumed by the production batch that built serial unit VQ-002854?", expect: "Fabrikam Elastomers (seal lot SEAL-0065)", hint: "SerialUnit → ProductionBatch ← LotConsumption → MaterialLot (→ Material type=Seal) → Supplier" },
+    { level: "Hard", q: "Which supplier provided the material lot with material type Seal that was consumed by the production batch that built serial unit VQ-002854?", expect: "Fabrikam Elastomers (seal lot SEAL-0065)", hint: "SerialUnit → ProductionBatch ← LotConsumption → MaterialLot (→ Material type=Seal) → Supplier" },
     { level: "Medium-hard", q: "How many serial units were built in production batches that consumed seal lot SEAL-0065?", expect: "29 serial units", hint: "MaterialLot (SEAL-0065) ← LotConsumption → ProductionBatch ← SerialUnit, count" },
     { level: "Hard", q: "What are the names of the customers that received serial units built from seal lot SEAL-0065?", expect: "3 customers: Fourth Coffee Machines, Lamna Hydraulics, Relecloud Cooling", hint: "MaterialLot (SEAL-0065) ← LotConsumption → ProductionBatch ← SerialUnit → Shipment → Customer, distinct" },
   ],
