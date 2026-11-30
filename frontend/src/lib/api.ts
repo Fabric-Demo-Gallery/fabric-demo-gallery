@@ -1,4 +1,50 @@
+import { FABBY_MESSAGE_LIMIT } from "./fabby";
+import type { FabbyMessage, FabbyReply } from "./fabby";
+import { readDeploymentError } from "./deploymentErrors";
+
 const API_BASE = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+
+export async function chatWithFabby(
+  token: string,
+  messages: FabbyMessage[],
+  page: string,
+  signal: AbortSignal,
+): Promise<FabbyReply> {
+  const res = await fetch(`${API_BASE}/api/fabby/chat`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ messages, page }),
+    signal,
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const fallback = res.status === 401
+      ? "Your session needs attention. Sign out and sign in again, then retry."
+      : res.status === 429
+      ? "Fabby is receiving too many requests. Wait a minute, then retry."
+      : "Fabby couldn't answer right now. Please try again.";
+    const body: unknown = await res.json().catch(() => null);
+    const detail = body && typeof body === "object" && "detail" in body ? body.detail : null;
+    throw new Error(typeof detail === "string" ? detail : fallback);
+  }
+  const body: unknown = await res.json();
+  if (
+    !body || typeof body !== "object" ||
+    !("reply" in body) || typeof body.reply !== "string" || !body.reply.trim() || body.reply.length > FABBY_MESSAGE_LIMIT ||
+    !("sources" in body) || !Array.isArray(body.sources) ||
+    !body.sources.every((source: unknown) =>
+      source !== null && typeof source === "object" &&
+      "title" in source && typeof source.title === "string" &&
+      "url" in source && typeof source.url === "string"
+    )
+  ) {
+    throw new Error("Fabby returned an unreadable answer. Please try again.");
+  }
+  return { reply: body.reply, sources: body.sources };
+}
 
 // The public Usage dashboard reads aggregate-only stats (no PII). Deployment
 // history lives in a per-backend JSONL on each App Service's disk, so the dev
@@ -412,8 +458,7 @@ export async function createJob(
     }),
   });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Backend error ${res.status}: ${text.slice(0, 200)}`);
+    throw new Error(await readDeploymentError(res));
   }
   return res.json();
 }
@@ -422,7 +467,7 @@ export async function getJobs(token: string): Promise<JobSummary[]> {
   const res = await fetch(`${API_BASE}/api/jobs`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) throw new Error("Failed to fetch jobs");
+  if (!res.ok) throw new Error(await readDeploymentError(res));
   return res.json();
 }
 
@@ -433,7 +478,7 @@ export async function getJob(
   const res = await fetch(`${API_BASE}/api/jobs/${jobId}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) throw new Error("Failed to fetch job");
+  if (!res.ok) throw new Error(await readDeploymentError(res));
   return res.json();
 }
 

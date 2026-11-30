@@ -77,14 +77,14 @@ export function classifyAuthError(raw: string | null | undefined): AuthError | n
     };
   }
   // msal-browser v5 waitForBridgeResponse: popup/iframe auth response never
-  // arrived within the timeout (~60s) - slow MFA, a popup left sitting, or a
-  // popup hidden behind the window.
+  // arrived within the timeout. A broken redirect bridge can cause this too;
+  // the code alone cannot distinguish an app fault from a slow/blocked prompt.
   if (m.includes("timed_out") && m.includes("msal")) {
     return {
       code: "timed_out",
       title: "Sign-in didn't finish in time",
       guidance:
-        "The sign-in window didn't complete within the allowed time (about a minute). Click Deploy again and finish the sign-in or MFA prompt promptly. If you never saw a sign-in window, check whether it opened behind this one or was blocked by the browser.",
+        "The gallery didn't receive the sign-in response in time. If the permission or MFA prompt is still open, complete it; if no window appeared, check popup settings. If you already completed sign-in but the callback stayed open, refresh the gallery and retry once. If it repeats, report a sign-in callback problem through GitHub Issues; it may be an app issue, not an account or permission problem.",
       retryable: true,
     };
   }
@@ -155,6 +155,22 @@ export function explainError(raw: string | null | undefined): FriendlyError {
   const auth = classifyAuthError(msg);
   if (auth) return auth;
 
+  if (/failed to fetch|fetch failed|networkerror|load failed|lost connection to the deployment server/.test(m)) {
+    return {
+      title: "Connection to the gallery was interrupted",
+      guidance:
+        "The browser could not confirm the backend response. The gallery service, your network, or a browser policy may be responsible; this does not prove a Fabric or account problem. Open Monitoring and check whether a deployment already started before retrying, to avoid creating duplicate resources. If this persists, report the time, demo and step through GitHub Issues without tokens or personal data.",
+      retryable: false,
+    };
+  }
+  if (m.includes("gallery backend request failed") || m.includes("gallery service restart") || m.includes("paused for maintenance")) {
+    return {
+      title: m.includes("paused for maintenance") ? "Gallery maintenance in progress" : "Gallery service interrupted",
+      guidance:
+        "The gallery backend is restarting, unavailable, or temporarily pausing new deployments. Check Monitoring and any existing workspace before retrying; Fabric work may still be running. Wait for the service to recover, then retry only after reviewing the previous run.",
+      retryable: false,
+    };
+  }
   // Fabric IQ (Ontology items, preview) not enabled for the tenant/capacity.
   // The create-ontology notebook fails with a crafted message containing
   // "Fabric IQ". Must precede the generic "feature is not available" bucket,
@@ -178,7 +194,7 @@ export function explainError(raw: string | null | undefined): FriendlyError {
     return {
       title: "Your organization or capacity doesn't allow Fabric items",
       guidance:
-        "The workspace was created, but creating Fabric items (lakehouses, notebooks) was rejected by your tenant. Two common causes: (1) a Fabric admin needs to enable \u201cUsers can create Fabric items\u201d in the Fabric Admin portal \u2192 Tenant settings (or add you to its allowed security group); (2) the capacity you selected isn't Fabric-enabled - Premium Per User doesn't support Fabric items; pick an F-SKU capacity or start a free Fabric trial (app.fabric.microsoft.com \u2192 account menu \u2192 Start trial), then retry.",
+        "Your tenant or selected capacity does not allow this Fabric item. Ask a Fabric admin to enable 'Users can create Fabric items' in the Fabric Admin portal > Tenant settings, or add you to its allowed security group. Premium Per User (PPU) does not support non-Power BI Fabric items. Trial capacities do not support data agents and some AI features. Please select a paid Fabric F2 or higher (F2+) capacity, then redeploy.",
       retryable: false,
     };
   }
@@ -254,7 +270,7 @@ export function explainError(raw: string | null | undefined): FriendlyError {
     return {
       title: "A notebook in this demo hit an error",
       guidance:
-        "One of the demo's notebook cells failed while it was running, so Fabric cancelled the Spark session. This is a bug in the demo, not a problem with your capacity, permissions or account, and retrying will hit the same error. Please report it on GitHub with the demo name and the step that failed (for example run:04_reporting_views) so it can be fixed.",
+        "A notebook statement failed and Fabric cancelled its Spark session. The cancellation code alone does not identify the cause: it may be notebook code, missing data, a dependency, or access to a resource. Inspect the failed cell or run details and report the demo, failed step and sanitized exception through GitHub Issues. Do not repeatedly retry without checking the underlying error.",
       retryable: false,
     };
   }

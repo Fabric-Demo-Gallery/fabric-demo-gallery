@@ -24,6 +24,14 @@ from uuid import uuid4
 logger = logging.getLogger(__name__)
 
 MAX_JOBS_PER_USER = 200
+RESTART_ERROR = (
+    "Interrupted by a gallery service restart. Fabric work may still be running "
+    "or resources may remain. Review Monitoring and the workspace before cleanup or retry."
+)
+
+
+class JobPersistenceError(RuntimeError):
+    pass
 
 # App Service (Linux) persists /home across restarts; anywhere else fall back to
 # a local data dir next to the app (dev) so behaviour is identical.
@@ -87,6 +95,8 @@ class JobState:
 class JobStore:
     def __init__(self) -> None:
         self._jobs: dict[str, JobState] = {}
+        self._recovered_ids: list[str] = []
+        self._load_failed = False
         self._load()
 
     # ── persistence ────────────────────────────────────────────────────────
@@ -98,11 +108,18 @@ class JobStore:
             for rec in raw:
                 try:
                     status = rec["status"]
+                    interrupted = status in ("pending", "running")
                     # A job that was mid-flight when the process died can never
                     # resume - surface that instead of a forever-"running" row.
-                    if status in ("pending", "running"):
+                    if interrupted:
                         status = "failed"
-                        rec["error"] = rec.get("error") or "Interrupted by a service restart."
+                        rec["error"] = f"{rec['error']}\n{RESTART_ERROR}" if rec.get("error") else RESTART_ERROR
+                        rec["updated_at"] = datetime.now(timezone.utc).isoformat()
+                        for step in rec.get("steps") or []:
+                            if step.get("status") == "running":
+                                step["status"] = "failed"
+                                previous = step.get("detail")
+                                step["detail"] = f"{previous}\n{RESTART_ERROR}" if previous else RESTART_ERROR
                     job = JobState(
                         job_id=rec["job_id"],
                         demo_id=rec["demo_id"],
@@ -119,14 +136,22 @@ class JobStore:
                         updated_at=datetime.fromisoformat(rec["updated_at"]),
                     )
                     self._jobs[job.job_id] = job
+                    if interrupted:
+                        self._recovered_ids.append(job.job_id)
                 except (KeyError, ValueError) as e:
+                    self._load_failed = True
                     logger.warning("Skipping corrupt persisted job record: %s", e)
             logger.info("Restored %d persisted jobs from %s", len(self._jobs), PERSIST_PATH)
         except Exception as e:
+            self._load_failed = True
             # Persistence is best-effort - never block startup on a bad file.
             logger.warning("Could not load persisted jobs (%s); starting empty", e)
 
-    def _save(self) -> None:
+    def _save(self) -> bool:
+        if self._load_failed:
+            logger.error("Refusing to overwrite an unreadable or partially corrupt job snapshot")
+            return False
+        tmp: str | None = None
         try:
             PERSIST_PATH.parent.mkdir(parents=True, exist_ok=True)
             records = []
@@ -151,13 +176,44 @@ class JobStore:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(records, f)
             os.replace(tmp, PERSIST_PATH)
+            return True
         except Exception as e:
             logger.warning("Could not persist jobs: %s", e)
+            if tmp is not None:
+                try:
+                    Path(tmp).unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove an incomplete job snapshot")
+            return False
+
+    def persist_recovered_jobs(self) -> bool:
+        """Run after imports at application startup, not during module import."""
+        if self._load_failed:
+            logger.error("Job history needs repair before new deployments can start")
+            return False
+        if not self._recovered_ids:
+            return True
+        if not self._save():
+            return False
+        from app.analytics import record_deployment_event
+        for job_id in self._recovered_ids:
+            job = self._jobs[job_id]
+            record_deployment_event(
+                "deploy_failed", demo_id=job.demo_id, scenario_id=job.scenario_id,
+                job_id=job.job_id, user_id=job.user_id, email=job.user_email,
+                duration_s=(job.updated_at - job.created_at).total_seconds(),
+                error=job.error,
+                failed_step=next((step.get("name") for step in job.steps if step.get("status") == "failed"), None),
+            )
+        self._recovered_ids.clear()
+        return True
 
     def create_job(
         self, demo_id: str, workspace_name: str, user_id: str, scenario_id: str | None = None,
         user_email: str | None = None,
     ) -> JobState:
+        if not self.persist_recovered_jobs():
+            raise JobPersistenceError("Deployment history is unavailable. No deployment was started.")
         job_id = str(uuid4())
         job = JobState(
             job_id=job_id,
@@ -169,7 +225,9 @@ class JobStore:
         )
         self._jobs[job_id] = job
         self._evict_old_jobs(user_id)
-        self._save()
+        if not self._save():
+            del self._jobs[job_id]
+            raise JobPersistenceError("Deployment history is unavailable. No deployment was started.")
         # Usage analytics - deferred import to avoid a circular dependency
         # (analytics reads PERSIST_PATH from this module).
         from app.analytics import record_deployment_event
@@ -226,8 +284,8 @@ class JobStore:
                 job.workspace_id = data["itemId"]
         elif event_type == "error" and isinstance(data, dict):
             job.error = data.get("message", "Deployment failed")
-            if data.get("workspaceId"):
-                job.workspace_id = data["workspaceId"]
+            if "workspaceId" in data:
+                job.workspace_id = data["workspaceId"] or None
             if data.get("azure"):
                 job.azure_resources = data["azure"]
 
@@ -320,9 +378,7 @@ class JobStore:
         # The in-memory event log doesn't survive restarts, but the persisted
         # steps carry the full outcome - rebuild a replay so the deployment
         # progress page still works for finished jobs.
-        if not job.steps:
-            return []
-        events: list[dict] = [{"event": "plan", "data": job.steps}]
+        events: list[dict] = [{"event": "plan", "data": job.steps}] if job.steps else []
         for s in job.steps:
             if s.get("status") and s.get("status") != "pending":
                 events.append({"event": "step", "data": s})

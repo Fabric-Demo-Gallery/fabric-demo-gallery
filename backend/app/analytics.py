@@ -311,7 +311,7 @@ def aggregate_stats(include_detail: bool = False) -> dict:
                         # Failure diagnostics - privacy-gated: only for requests that
                         # proved knowledge of STATS_DETAIL_SECRET (the internal dev
                         # dashboard). The public feed never carries error text.
-                        **({"error": str(rec["error"])[:200]} if include_detail and ev == "deploy_failed" and rec.get("error") else {}),
+                        **({"error": str(rec["error"])[:1000]} if include_detail and ev == "deploy_failed" and rec.get("error") else {}),
                         **({"failed_step": str(rec["failed_step"])[:80]} if include_detail and ev == "deploy_failed" and rec.get("failed_step") else {}),
                     })
     except Exception as e:

@@ -17,11 +17,17 @@ Checks per industry:
   5. agg-string-arg    — F.sum("x")/avg("x")/... string args must exist
   6. ambiguous-join    — a non-key column present on BOTH sides of a join, then
                          referenced in groupBy/select, is ambiguous at runtime
+  7. reporting/render — known reporting view and dashboard Row/Pandas columns,
+                         plus syntax in 04_reporting_views and 05_dashboard
+  8. CSV scalar types — shipped numeric text vs explicit named Spark CSV schemas
+
+Dynamic SQL and unsupported dataframe transformations remain unknown, not proof
+of correctness. Run target-runtime smoke tests in addition to this gate.
 
 Usage:
-  python backend/_notebook_gate.py <industry>
-  python backend/_notebook_gate.py --list
-  python backend/_notebook_gate.py --all
+  python tools/notebook_gate.py <industry>
+  python tools/notebook_gate.py --list
+  python tools/notebook_gate.py --all
 Exit code is non-zero if any industry FAILs (suitable for CI).
 """
 from __future__ import annotations
@@ -33,6 +39,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from dashboard_gate import ReportingAnalyzer, check_csv_schemas
 
 HERE = Path(__file__).resolve().parent
 DEMOS_DIR = (HERE.parent / "demos") if (HERE.parent / "demos").exists() else (HERE / "demos")
@@ -475,6 +482,13 @@ def analyze(industry: str) -> list[tuple]:
         return [("WARN", industry, 0, "no medallion notebooks (KQL/real-time or ML scenario) — gate skipped")]
     for n in present:
         az.run_notebook(str(demo_dir / n), Path(n).name)
+    for n in present:
+        check_csv_schemas(demo_dir / n, demo_dir / "data", az.findings)
+    reports = ReportingAnalyzer(az.tables, az.findings)
+    for name in ("04_reporting_views.ipynb", "05_dashboard.ipynb"):
+        path = demo_dir / "notebooks" / name
+        if path.exists():
+            reports.run(path)
     validate_model_bim(demo_dir, az.tables, az.findings)
     return az.findings
 

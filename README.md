@@ -51,6 +51,7 @@ One deploy (about 3-5 minutes) creates a dedicated resource group with a Foundry
 - **Workspace cleanup** — One-click delete of a deployed workspace (and its Azure SQL server, for mirroring)
 - **Multi-tenant auth** — Works across Microsoft Entra tenants with MSAL redirect login
 - **Custom client ID support** — Users from restricted tenants can use `?clientId=THEIR_APP_ID` to bring their own app registration
+- **Fabby AI guide** — A signed-in chat assistant for choosing demos, navigating the gallery, and understanding errors. Error-help buttons prepare editable drafts; nothing is sent until you click Send.
 
 ## How it works
 
@@ -147,7 +148,118 @@ Visit `http://localhost:3000` to browse demos.
 
 ## Azure Deployment
 
+### Fabby configuration
+
+Fabby uses the existing FastAPI backend, not a browser-side model key or a separate
+hosted agent. Set these **backend-only** environment variables (also documented in
+[`backend/.env.example`](backend/.env.example)):
+
+```dotenv
+FABBY_AZURE_OPENAI_ENDPOINT=https://trial47474-resource.openai.azure.com/
+FABBY_AZURE_OPENAI_DEPLOYMENT=gpt-5
+FABBY_REASONING_EFFORT=minimal
+FABBY_ENABLED=true
+# Only for a user-assigned managed identity:
+# FABBY_MANAGED_IDENTITY_CLIENT_ID=<managed-identity-client-id>
+```
+
+The selected Foundry resource disables API-key authentication. In Azure, enable a
+managed identity on the backend App Service and grant it **Cognitive Services OpenAI
+User** on the model resource, following the
+[Azure OpenAI managed identity guidance](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/managed-identity).
+For local development, sign in with Azure CLI using an identity that has model
+access. The model call uses the backend identity, never the user's Fabric token.
+No new model deployment is required; usage is billed to the configured resource.
+Without configuration or permission, the chat shows an explicit service error.
+`FABBY_REASONING_EFFORT` is optional; leave it empty for deployments that do not
+support reasoning parameters. The selected GPT-5 deployment supports `minimal`.
+Its existing throughput allocation is more suitable for grounded chat than the
+resource's small GPT-4.1 trial deployment; model-level throttling is still possible.
+
+Fabby is guidance-only: it cannot deploy, delete, execute commands, or inspect a
+user's tenant. It is grounded in the gallery's demo/scenario catalog and workflow
+guidance. Answers may be wrong; verify recommendations before acting. Gallery
+links are allowlisted rather than trusting arbitrary model-generated destinations.
+Fabby's original folded-ribbon/chat logo is shared by the launcher, chat header,
+and error-help buttons. A persistent **GitHub Issues** link opens the public
+[gallery issue tracker](https://github.com/Fabric-Demo-Gallery/fabric-demo-gallery/issues)
+in a new tab, including when the AI service is unavailable. Fabby refers unresolved
+gallery problems there with guidance to search existing issues and provide sanitized
+reproduction steps. No chat or error details are prefilled or sent to GitHub.
+The exact Issues URL is the only external destination allowed in Fabby's replies.
+The chat includes guided starting points, current-page context, a wider desktop
+reading mode, formatted answers with safe links, and copy-reply controls. Its
+composer grows with your message; Enter sends and Shift+Enter adds a line.
+Privacy details are available from the footer without crowding the conversation.
+Starting a new chat clears the current transcript and draft.
+
+Chat is shown only after sign-in and is kept in browser memory (not local storage).
+Clear, refresh, or sign out to discard it. Each request includes the current page
+path, the new message and up to five recent exchanges (older exchanges are omitted
+as needed to fit the 12,000-character / 32 KiB request limits). The gallery does not persist
+chat transcripts; messages are processed by the configured Azure AI service under
+that service's data-handling policies. Error buttons redact common credentials and
+identifiers and prepare an editable draft, but redaction is best-effort: review
+drafts and never submit secrets or personal data. No automatic log collection is
+performed. The backend validates authentication, bounds input/output, redacts
+common sensitive values, and rate-limits chat requests.
+
+**Fabby production controls:** Each verified delegated Entra tenant/user pair is
+limited to **10 messages per rolling minute and 60 per rolling hour**, using a
+process-safe limiter on the single App Service instance (not by proxy IP).
+Invalid auth/body requests and concurrency rejections do not spend quota; accepted
+attempts do, including model errors/timeouts. Rate-limit rejections return safe
+429 responses with `Retry-After`; storage failures fail closed with 503.
+SQLite stores only SHA-256 tenant/user hashes and timestamps, purging attempts
+older than one hour on requests, in
+`tempfile.gettempdir()/fabric-demo-gallery/fabby-limits.sqlite3`.
+`FABBY_RATE_LIMIT_PATH` optionally overrides this with an absolute **local
+ephemeral** path; never use Azure `/home`, SMB, or another network/shared mount.
+This is **instance-local**: ephemeral disk recreation resets quotas, and scale-out
+requires a distributed limiter. It is not a dollar budget or a global spending cap.
+The supported single worker admits at most two concurrent chat operations with
+immediate 503 rejection when busy. Set the backend App Service
+app setting `FABBY_ENABLED=false` to disable new model calls (503); it defaults to
+true and app-setting changes restart the workers. Schedule configuration changes
+and releases only when no gallery deployments are running, since a worker restart
+can interrupt them. The 40-second overall deadline
+includes upload, authentication, credentials, and model processing, ahead of the
+browser's 45-second timeout; upload alone retains its 10-second limit.
+Cancellation/errors release capacity, and chat responses including errors use
+`Cache-Control: no-store`. Cancellation cannot undo upstream work already accepted
+or guarantee avoidance of its charges.
+
+Fabby checks:
+
+```powershell
+cd frontend
+npm run test:fabby
+npx tsc --noEmit --incremental false
+cd ..\backend
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_fabby*.py"
+```
+
 ### Backend (App Service)
+Run [`backend/startup.sh`](backend/startup.sh), which uses **one Gunicorn worker**.
+Deployment jobs, cancellation tasks, and SSE subscribers are process-local;
+multiple workers or instances require durable shared job coordination first.
+Check the App Service startup-command setting too: an explicit `--workers 2`
+there overrides the packaged startup script.
+
+For planned maintenance, an operator can create the marker
+`/home/data/deployments-paused` (`DEPLOYMENT_DRAIN_FILE` overrides it).
+This blocks new deployment requests with HTTP 503 while existing jobs and their
+monitoring continue. Wait for active jobs to finish before restarting or promoting
+a verified artifact, then remove the marker after health checks pass. No public
+endpoint can toggle this marker. A raw browser "Failed to fetch" does not prove
+that a resource-creating request failed; check Monitoring before retrying.
+
+At startup, interrupted jobs are marked failed, running steps are finalized, and
+the corrected snapshot is persisted before new jobs are accepted. A recovery
+failure event is emitted for Usage accounting. This does not cancel remote
+Fabric work or delete its resources. Unreadable history or a failed initial
+snapshot blocks new jobs rather than starting untracked deployments.
+
 ```bash
 az webapp deploy --name YOUR_APP_NAME --resource-group YOUR_RG \
   --src-path backend-deploy.zip --type zip
@@ -162,6 +274,52 @@ cd frontend
 NEXT_PUBLIC_BACKEND_URL=https://fabric-demo-gallery-api.azurewebsites.net npx next build
 swa deploy out --deployment-token YOUR_TOKEN --env production
 ```
+
+Keep the test and production **build profiles** separate:
+
+| Setting | Test site (`ashy-pond-0b8c15903`) | Production (`www.fabricdemogallery.com`) |
+|---|---|---|
+| `NEXT_PUBLIC_BACKEND_URL` | `https://fabric-demo-gallery-api-dev.azurewebsites.net` | `https://fabric-demo-gallery-api.azurewebsites.net` |
+| `NEXT_PUBLIC_STATS_ENABLED` | `1` | `0` |
+| `NEXT_PUBLIC_STATS_BACKEND_URL` | `https://fabric-demo-gallery-api.azurewebsites.net` | `https://fabric-demo-gallery-api.azurewebsites.net` |
+
+The test site's Usage page reads historical **aggregate-only** production
+statistics while its other API requests still use the development backend.
+These flags are baked into the static export. `NEXT_PUBLIC_STATS_ENABLED=0`
+disables both the navigation link **and** the `/stats/` page; it is not merely a
+menu preference. After a test-site release, verify the Usage navigation link,
+the rendered **Usage dashboard** heading, and loaded historical counts in a
+browser. HTTP 200 alone is insufficient because the custom 404 response can
+also return that status. Do not embed private-detail credentials in a public
+frontend build.
+
+### Authentication callback and notebook checks
+
+MSAL Browser v5 popup and silent-iframe flows require its **redirect bridge**.
+The registered `/auth.html` callback (and legacy `/auth-popup.html`) loads the
+official bridge from the installed SDK, copied by `next.config.mjs` for both
+development and static builds. Do not replace these pages with blank HTML:
+otherwise completed sign-ins can still end in `timed_out`. The callbacks allow
+same-origin framing only, omit COOP, and use `no-store`/`no-referrer`; the rest of
+the site retains `X-Frame-Options: DENY`.
+See [Microsoft's bridge setup guide](https://learn.microsoft.com/entra/msal/javascript/browser/redirect-bridge).
+
+```powershell
+cd frontend
+npm run test:auth
+npm run test:deployment-errors
+cd ..
+python tools\notebook_gate.py --all
+python -m unittest discover -s tools\tests -p "test_*.py"
+```
+
+The notebook gate checks known reporting/dashboard column contracts and numeric
+CSV schemas in addition to Bronze/Silver/Gold. It catches, for example, decimal
+revenue text declared as Spark integers (which silently becomes null) and a
+dashboard sorting on a column that Gold never produced. Dynamic expressions and
+target-runtime behavior still need execution testing. Local Pandas dashboard
+rendering tests use [`backend/requirements-dev.txt`](backend/requirements-dev.txt);
+these are development dependencies, not extra production packages.
 
 ## Security
 
