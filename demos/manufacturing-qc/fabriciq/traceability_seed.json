@@ -1,0 +1,36 @@
+{
+  "about": "Scenario B, the seal-lot recall: the single source of truth for the manufacturing-qc traceability story. demos/manufacturing-qc/fabriciq/_build_iq.py generates the Supplier, Material, MaterialLot, LotConsumption, SerialUnit, Shipment and Customer tables of the Fabric IQ package from this file. All company names are fictitious.",
+  "random_seed": 2502,
+  "product": "Valve-Q",
+  "serials_per_batch": [4, 6],
+  "batches_per_shipment": [1, 2],
+  "suppliers": [
+    {"supplier_id": "SUP-01", "supplier_name": "Litware Foundry", "country": "Germany"},
+    {"supplier_id": "SUP-02", "supplier_name": "Proseware Castings", "country": "Poland"},
+    {"supplier_id": "SUP-03", "supplier_name": "Northwind Precision", "country": "United Kingdom"},
+    {"supplier_id": "SUP-04", "supplier_name": "Fabrikam Elastomers", "country": "Czechia"},
+    {"supplier_id": "SUP-05", "supplier_name": "Tailwind Polymers", "country": "Italy"}
+  ],
+  "materials": [
+    {"material_id": "MAT-01", "material_name": "Brass valve body DN25", "material_type": "Valve body", "lot_prefix": "BODY", "lot_sizes": [1500, 2000, 2500], "supplier_ids": ["SUP-01", "SUP-02"]},
+    {"material_id": "MAT-02", "material_name": "Stainless valve stem 8 mm", "material_type": "Stem", "lot_prefix": "STEM", "lot_sizes": [4000, 5000, 6000], "supplier_ids": ["SUP-03"]},
+    {"material_id": "MAT-03", "material_name": "EPDM seal ring 40 mm", "material_type": "Seal", "lot_prefix": "SEAL", "lot_sizes": [2000, 3000, 4000], "supplier_ids": ["SUP-04", "SUP-05"]}
+  ],
+  "customers": [
+    {"customer_id": "CUS-01", "customer_name": "Contoso Water", "country": "United Kingdom", "industry": "Water utility"},
+    {"customer_id": "CUS-02", "customer_name": "Woodgrove Utilities", "country": "Ireland", "industry": "Water utility"},
+    {"customer_id": "CUS-03", "customer_name": "Lamna Hydraulics", "country": "Germany", "industry": "Industrial machinery"},
+    {"customer_id": "CUS-04", "customer_name": "VanArsdel Heating", "country": "Belgium", "industry": "HVAC"},
+    {"customer_id": "CUS-05", "customer_name": "Wingtip Fluid Controls", "country": "France", "industry": "Distribution"},
+    {"customer_id": "CUS-06", "customer_name": "Coho Foods", "country": "Netherlands", "industry": "Food and beverage"},
+    {"customer_id": "CUS-07", "customer_name": "Relecloud Cooling", "country": "Ireland", "industry": "Data center cooling"},
+    {"customer_id": "CUS-08", "customer_name": "Adventure Works Marine", "country": "Spain", "industry": "Marine"},
+    {"customer_id": "CUS-09", "customer_name": "Trey Research Labs", "country": "Switzerland", "industry": "Laboratory equipment"},
+    {"customer_id": "CUS-10", "customer_name": "Fourth Coffee Machines", "country": "Italy", "industry": "Coffee equipment"}
+  ],
+  "story": {
+    "complaint_serial": "VQ-002854",
+    "seal_lot_id": "SEAL-0065",
+    "seal_supplier_id": "SUP-04"
+  }
+}
