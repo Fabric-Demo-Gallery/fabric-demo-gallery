@@ -250,6 +250,11 @@ const useStyles = makeStyles({
   tdMuted: { color: "#8b949e" },
   num: { textAlign: "right" as const, fontVariantNumeric: "tabular-nums" },
   tableWrap: { overflowX: "auto" as const },
+  failureMessage: {
+    maxWidth: "calc(100cqw - 36px)",
+    whiteSpace: "pre-wrap" as const,
+    overflowWrap: "anywhere" as const,
+  },
   // ── Small hour/weekday charts ──
   miniChartsRow: {
     display: "grid",
@@ -323,7 +328,7 @@ export default function StatsClient() {
           )}
         </div>
         <div className={styles.subtitle}>
-          Live deployment activity across the gallery. This page shows aggregates only - no individual names appear here.
+          Live deployment activity across the gallery.
         </div>
 
         {error && <div className={styles.error}>{error}</div>}
@@ -602,7 +607,7 @@ export default function StatsClient() {
                   <>
                     <div className={styles.sectionTitle}>Recent activity</div>
                     <div className={styles.panel}>
-                      <div className={styles.tableWrap}>
+                      <div className={styles.tableWrap} style={{ containerType: "inline-size" }}>
                         <table className={styles.table}>
                           <thead>
                             <tr>
@@ -648,10 +653,12 @@ export default function StatsClient() {
                                   {e.error && (
                                     <tr>
                                       <td colSpan={6} style={{ padding: "0 10px 10px 26px", borderBottom: "1px solid #161b22", color: fault === "user" ? "rgba(210,153,34,0.9)" : "rgba(248,81,73,0.85)", fontSize: 12, lineHeight: 1.45 }}>
-                                        {e.failed_step && (
-                                          <span style={{ fontFamily: "Consolas, monospace", color: "#8b949e" }}>{e.failed_step} · </span>
-                                        )}
-                                        {e.error}
+                                        <div className={styles.failureMessage}>
+                                          {e.failed_step && (
+                                            <span style={{ fontFamily: "Consolas, monospace", color: "#8b949e" }}>{e.failed_step} · </span>
+                                          )}
+                                          {e.error}
+                                        </div>
                                       </td>
                                     </tr>
                                   )}

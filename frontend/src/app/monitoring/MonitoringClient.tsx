@@ -8,6 +8,7 @@ import type { JobSummary } from "@/lib/api";
 import { AGENT_PACKS } from "@/lib/agentPacks";
 import { Breadcrumbs } from "@/lib/Breadcrumbs";
 import { explainError } from "@/lib/errorHelp";
+import { AskFabbyButton } from "@/lib/FabbyProvider";
 import { TagBadge } from "@/lib/TagBadge";
 import {
   Button,
@@ -304,13 +305,14 @@ export default function MonitoringClient() {
           <div role="alert" style={{ color: "#f85149", textAlign: "center", padding: "32px 0" }}>
             <div style={{ fontWeight: 600, marginBottom: 4 }}>{friendly.title}</div>
             <Caption1 style={{ color: "#8b949e" }}>{friendly.guidance}</Caption1>
+            <div><AskFabbyButton error={error} /></div>
           </div>
         );
       })()}
 
       {!loading && !error && actionError && (
         <MessageBar intent="error" style={{ marginBottom: 12 }}>
-          <MessageBarBody>{actionError}</MessageBarBody>
+          <MessageBarBody>{actionError}<AskFabbyButton error={actionError} /></MessageBarBody>
         </MessageBar>
       )}
 
@@ -397,7 +399,9 @@ export default function MonitoringClient() {
                         icon={<EyeRegular />}
                         onClick={() =>
                           router.push(
-                            isAgentJob(job)
+                            job.scenario_id === "custom" && job.demo_id.startsWith("custom-")
+                              ? `/create/?project=${encodeURIComponent(job.demo_id.slice(7))}`
+                              : isAgentJob(job)
                               ? `/ai-agents/${job.demo_id}?job_id=${job.job_id}`
                               : `/demos/${job.demo_id}?job_id=${job.job_id}${
                               job.scenario_id

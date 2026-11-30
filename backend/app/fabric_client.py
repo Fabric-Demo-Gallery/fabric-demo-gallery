@@ -93,11 +93,13 @@ class FabricClient:
             # Fabric's own text for this one is four words and names neither cause.
             if resp.status_code == 403 and "feature is not available" in detail.lower():
                 detail = (
-                    "The feature is not available: either the tenant setting 'Users can "
-                    "create Fabric items' is off, or the capacity is not Fabric enabled "
-                    "(Premium Per User does not support Fabric items). A Fabric admin can "
-                    "enable the setting, or switch to an F SKU capacity or start a free "
-                    "Fabric trial, then redeploy."
+                    "The feature is not available: the tenant setting 'Users can create "
+                    "Fabric items' may be off, or the selected capacity may not support "
+                    "this item. Premium Per User (PPU) does not support non-Power BI "
+                    "Fabric items. Trial capacities do not support data agents and some "
+                    "AI features. Please use a paid Fabric F2 or higher (F2+) capacity "
+                    "and ask a Fabric admin to check that the tenant setting is enabled, "
+                    "then redeploy."
                 )
             raise FabricError(resp.status_code, detail)
         return resp
@@ -166,14 +168,14 @@ class FabricClient:
         resp = await self._request("POST", f"{FABRIC_API}/workspaces", json=body)
         return resp.json()
 
-    async def list_capacities(self) -> list[dict]:
-        """List available Fabric capacities, with Trial capacities first."""
+    async def list_capacities(self, *, include_inactive: bool = False) -> list[dict]:
+        """List visible Fabric capacities, restricting results to active by default."""
         resp = await self._request("GET", f"{FABRIC_API}/capacities")
         body = resp.json()
         caps = body.get("value", [])
         result = []
         for c in caps:
-            if c.get("state", "").lower() != "active":
+            if not include_inactive and c.get("state", "").lower() != "active":
                 continue
             sku = c.get("sku", "")
             is_trial = sku.startswith("FT") or "trial" in c.get("displayName", "").lower()

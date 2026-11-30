@@ -1,4 +1,32 @@
 {
+  "routes": [
+    {
+      "route": "/auth.html",
+      "headers": {
+        "X-Frame-Options": "SAMEORIGIN",
+        "Content-Security-Policy": "frame-ancestors 'self'",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store"
+      }
+    },
+    {
+      "route": "/auth-popup.html",
+      "headers": {
+        "X-Frame-Options": "SAMEORIGIN",
+        "Content-Security-Policy": "frame-ancestors 'self'",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store"
+      }
+    },
+    {
+      "route": "/auth-bridge/*",
+      "headers": { "Cache-Control": "no-cache" }
+    },
+    {
+      "route": "/auth-bridge.js",
+      "headers": { "Cache-Control": "no-cache" }
+    }
+  ],
   "globalHeaders": {
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Frame-Options": "DENY",

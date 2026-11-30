@@ -11,7 +11,8 @@ from sse_starlette.sse import EventSourceResponse
 from app.auth import get_user_token, get_storage_token, get_user_id, get_kusto_token, get_user_email, is_production
 from app.fabric_client import FabricClient
 from app.job_runner import run_job
-from app.job_store import job_store
+from app.job_store import JobPersistenceError, job_store
+from app.deployment_control import require_deployments_open
 from app.models import DeployRequest, SAFE_ID, UUID_RE
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
@@ -39,6 +40,7 @@ async def create_job(
     token: str = Depends(get_user_token),
 ):
     """Create a deployment job - runs in background, returns job_id immediately."""
+    require_deployments_open()
     if not SAFE_ID.match(body.demo_id):
         raise HTTPException(status_code=400, detail="Invalid demo_id")
 
@@ -111,13 +113,20 @@ async def create_job(
             )
 
     workspace_name = body.workspace_name or body.demo_id
-    job = job_store.create_job(
-        demo_id=body.demo_id,
-        workspace_name=workspace_name,
-        user_id=user_id,
-        scenario_id=body.scenario_id,
-        user_email=get_user_email(token),
-    )
+    try:
+        require_deployments_open()
+        job = job_store.create_job(
+            demo_id=body.demo_id,
+            workspace_name=workspace_name,
+            user_id=user_id,
+            scenario_id=body.scenario_id,
+            user_email=get_user_email(token),
+        )
+    except (HTTPException, JobPersistenceError) as exc:
+        await client.close()
+        if isinstance(exc, JobPersistenceError):
+            raise HTTPException(503, str(exc)) from None
+        raise
 
     management_tok = request.headers.get("x-management-token", "")
     onelake_tok = request.headers.get("x-onelake-token", "")
@@ -291,6 +300,9 @@ async def delete_job_workspace(
         raise HTTPException(status_code=400, detail="No workspace to delete")
     if not UUID_RE.match(job.workspace_id):
         raise HTTPException(status_code=400, detail="Invalid workspace_id")
+    custom_project = job.scenario_id == "custom" and job.demo_id.startswith("custom-")
+    if custom_project and job.status in {"pending", "running"}:
+        raise HTTPException(status_code=409, detail="Cancel the active custom deployment before deleting its workspace.")
 
     client = FabricClient(token)
     try:
@@ -330,4 +342,24 @@ async def delete_job_workspace(
         else:
             result["azureResources"] = "skipped_no_management_token"
 
+    if custom_project:
+        from app.auth import _verify_token
+        from app.authoring import AuthoringError
+        from app.authoring_runtime import record_target_cleanup
+        from app.config import get_settings
+        from app.routers.authoring import get_store
+        from app.routers.fabby import verified_user_hash
+        settings = get_settings()
+        if settings.authoring_enabled:
+            owner = verified_user_hash(await asyncio.to_thread(_verify_token, token))
+            store = await asyncio.to_thread(get_store, settings)
+            project = await asyncio.to_thread(store.get, owner, job.demo_id[7:])
+            cleanup_client = FabricClient(token)
+            try:
+                await record_target_cleanup(store, project, cleanup_client, job_id, result["workspaceId"])
+                result["authoringCleanup"] = "confirmed"
+            except AuthoringError:
+                result["authoringCleanup"] = "pending_confirmation"
+            finally:
+                await cleanup_client.close()
     return result

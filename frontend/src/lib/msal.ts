@@ -37,12 +37,9 @@ const msalConfig: Configuration = {
 
 export const msalInstance = new PublicClientApplication(msalConfig);
 
-// Popup/iframe token flows return to a minimal static page (public/auth.html)
-// instead of the full SPA. The window that opens the popup reads the auth response
-// off the popup's URL and closes it; loading the entire app in the popup raced that
-// close and stranded it on "Completing sign-in\u2026" even though the opener got the
-// token. A blank same-origin page is read + closed instantly. The global
-// redirectUri stays `/` because the full-page loginRedirect must land on the app.
+// Popup and silent-iframe flows use the SDK's MSAL v5 redirect bridge, not a
+// blank page or a second app instance. Full-page login keeps its registered `/`
+// callback so existing app registrations and handleRedirectPromise still work.
 export const popupRedirectUri =
   typeof window !== "undefined" ? `${window.location.origin}/auth.html` : "http://localhost:3000/auth.html";
 
@@ -79,12 +76,6 @@ export const fabricScopes = [
 // Separate OneLake scope - needs its own token for shortcut creation (OneLake.ReadWrite.All)
 export const oneLakeScopes = ["https://api.fabric.microsoft.com/OneLake.ReadWrite.All"];
 
-// Scopes needed for OneLake (storage). user_impersonation (NOT .default):
-// this scope is mixed with resource-specific scopes in the ensureFoundryConsent
-// popup's extraScopesToConsent, and Entra rejects any authorize request that
-// combines `.default` with named scopes (AADSTS70011). The token audience is
-// identical either way, and user_impersonation is Storage's only delegated
-// permission, so silent flows are unaffected.
 export const storageScopes = ["https://storage.azure.com/user_impersonation"];
 
 // Scopes needed for Azure Resource Manager (ARM) - used for ADLS Gen2 provisioning
@@ -104,5 +95,4 @@ export const agentScopes = ["https://ai.azure.com/user_impersonation"];
 // Fabric definition API (no data-plane token needed), and the live Eventstream is
 // the primary data source - so a failed/again-skipped seed is non-fatal.
 export const kustoScopes = ["https://api.fabric.microsoft.com/KQLDatabase.ReadWrite.All"];
-
 

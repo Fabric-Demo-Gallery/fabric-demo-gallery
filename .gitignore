@@ -15,10 +15,14 @@ backend-logs/
 backend-logs.zip
 backend/app.log
 
+# Private project history, generated packages, jobs and analytics
+/backend/data/
+
 # Node
 node_modules/
 .next/
 out/
+frontend/public/auth-bridge/
 
 # Environment
 .env

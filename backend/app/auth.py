@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import logging
 
@@ -98,17 +99,29 @@ def _get_az_cli_token(resource: str) -> str:
     }
     if resource not in _ALLOWED_RESOURCES:
         raise HTTPException(status_code=400, detail="Invalid resource")
+    executable = shutil.which("az")
+    if executable is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Azure CLI is not installed or not on PATH. Install Azure CLI and run az login.",
+        )
     # The Kusto data plane requires the scope form (az has no static resource
     # alias for it); other resources work with --resource.
     if resource == "https://kusto.fabric.microsoft.com":
-        args = ["az", "account", "get-access-token", "--scope",
+        args = [executable, "account", "get-access-token", "--scope",
                 f"{resource}/.default", "--query", "accessToken", "-o", "tsv"]
     else:
-        args = ["az", "account", "get-access-token", "--resource", resource,
+        args = [executable, "account", "get-access-token", "--resource", resource,
                 "--query", "accessToken", "-o", "tsv"]
-    result = subprocess.run(
-        args, capture_output=True, text=True, shell=False,
-    )
+    try:
+        result = subprocess.run(
+            args, capture_output=True, text=True, shell=False, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise HTTPException(
+            status_code=401,
+            detail="Azure CLI authentication is unavailable. Check the installation and run az login.",
+        ) from None
     if result.returncode != 0 or not result.stdout.strip():
         raise HTTPException(status_code=401, detail=f"az CLI token failed: {result.stderr[:200]}")
     return result.stdout.strip()

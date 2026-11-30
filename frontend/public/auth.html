@@ -3,8 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Completing sign-in…</title>
+    <script src="/auth-bridge/msal-redirect-bridge.min.js" defer></script>
+    <script src="/auth-bridge.js" defer></script>
   </head>
   <body
     style="
@@ -18,11 +21,9 @@
     "
   >
     <!--
-      Dedicated MSAL popup/iframe redirect target. Intentionally a minimal static
-      page with NO app bundle and NO MSAL init: the window that opened the popup
-      reads the auth response off this page's URL and closes it. Loading the full
-      SPA here raced that close and stranded the popup on "Completing sign-in…".
+      Only the SDK's redirect bridge runs here, never the gallery or a second
+      PublicClientApplication. MSAL v5 requires a BroadcastChannel response.
     -->
-    <p>Completing sign-in… you can close this window.</p>
+    <p id="auth-status" role="status">Completing sign-in… keep this window open.</p>
   </body>
 </html>

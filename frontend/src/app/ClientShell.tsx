@@ -8,6 +8,7 @@ import {
   Avatar,
   Text,
   makeStyles,
+  mergeClasses,
   RendererProvider,
   SSRProvider,
   createDOMRenderer,
@@ -32,6 +33,7 @@ import { AuthProvider } from "@/lib/AuthProvider";
 import { useAuth } from "@/lib/AuthProvider";
 import AdminConsentNote from "@/lib/AdminConsentNote";
 import { DeploymentProvider } from "@/lib/DeploymentContext";
+import { FabbyProvider } from "@/lib/FabbyProvider";
 import { BrowserUtils } from "@azure/msal-browser";
 import NextLink from "next/link";
 import { usePathname } from "next/navigation";
@@ -70,6 +72,22 @@ const useStyles = makeStyles({
     minWidth: 0,
     "@media (max-width: 640px)": {
       gap: "8px",
+    },
+  },
+  authoringTopBar: {
+    "@media (max-width: 640px)": {
+      height: "auto",
+      minHeight: "48px",
+      paddingTop: "8px",
+      paddingBottom: "8px",
+      columnGap: "8px",
+    },
+  },
+  authoringLinks: {
+    "@media (max-width: 640px)": {
+      flexWrap: "wrap",
+      gap: "4px",
+      flex: 1,
     },
   },
   brandLink: {
@@ -154,8 +172,8 @@ function Navbar() {
   const pathname = usePathname();
 
   return (
-    <header className={styles.topBar}>
-      <div className={styles.leftGroup}>
+    <header className={mergeClasses(styles.topBar, process.env.NEXT_PUBLIC_AUTHORING_ENABLED === "1" && styles.authoringTopBar)}>
+      <div className={mergeClasses(styles.leftGroup, process.env.NEXT_PUBLIC_AUTHORING_ENABLED === "1" && styles.authoringLinks)}>
         <NextLink href="/" className={styles.brandLink}>
           <FabricLogo size={22} />
           <span className={styles.brandText}>Demo Gallery</span>
@@ -169,6 +187,16 @@ function Navbar() {
         >
           Demos
         </NextLink>
+        {process.env.NEXT_PUBLIC_AUTHORING_ENABLED === "1" && (
+          <NextLink
+            href="/create/"
+            className={styles.navLink}
+            aria-current={pathname === "/create" || pathname === "/create/" ? "page" : undefined}
+            style={pathname === "/create" || pathname === "/create/" ? { color: "#e6edf3" } : undefined}
+          >
+            Create
+          </NextLink>
+        )}
         {account && (
           <NextLink
             href="/monitoring"
@@ -291,7 +319,9 @@ function ClientShellInner({ children }: { children: ReactNode }) {
         <FluentProvider theme={fabricTheme}>
           <AuthProvider>
             <DeploymentProvider>
-              <ShellChrome>{children}</ShellChrome>
+              <FabbyProvider>
+                <ShellChrome>{children}</ShellChrome>
+              </FabbyProvider>
             </DeploymentProvider>
           </AuthProvider>
         </FluentProvider>

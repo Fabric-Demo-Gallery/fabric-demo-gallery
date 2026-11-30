@@ -1777,28 +1777,28 @@ def _friendly_capacity_error(detail: str) -> str:
             "Your Fabric capacity is out of Spark compute right now "
             "(TooManyRequestsForCapacity / HTTP 430). This is a capacity limit, "
             "not a problem with the demo or your account. To deploy: open the "
-            "Fabric Monitoring hub and cancel any running Spark jobs, wait a few "
+            "Fabric Monitoring hub and review your running Spark jobs, wait a few "
             "minutes for compute to free up, or switch to a larger capacity "
             "(an F-SKU with more Spark vCores than Trial), then redeploy. The "
-            "deploy already runs the whole pipeline in a single, minimal Spark "
-            "session to use as little capacity as possible."
+            "gallery runs notebooks sequentially, with a fresh Spark session "
+            "for each notebook."
         )
     d = (detail or "").lower()
     if "statements_failed" in d:
         return (
             "A notebook cell failed while it was running, so Fabric cancelled the "
-            "Spark session (System_Cancelled_Session_Statements_Failed). This is an "
-            "error in the demo's notebook code, not a capacity, permission or "
-            "account problem, so retrying will hit the same error. Please report "
-            "the demo and the step that failed so it can be fixed."
+            "Spark session (System_Cancelled_Session_Statements_Failed). The code "
+            "does not identify the failing cell or its root cause. Inspect the "
+            "notebook run details and report the demo, failed step and sanitized "
+            "exception before retrying.\n\nFabric failure details: " + (detail or "")[:1000]
         )
     if "did not finish within" in d or "timed out" in d:
         return (
-            "The deployment didn't finish in time and was stopped. The notebooks "
-            "were running but took longer than the allowed window - usually "
-            "because the Fabric capacity is busy or under-sized. Try again when "
-            "the capacity is less loaded, or use a larger capacity (an F-SKU), "
-            "then redeploy."
+            "The gallery stopped waiting because the operation exceeded its time "
+            "limit. This does not cancel the Fabric job; it may still be running. "
+            "Check Monitoring and the workspace before cleanup or retry. The "
+            "underlying cause may be a slow job, capacity pressure, or another "
+            "service issue.\n\nFabric failure details: " + (detail or "")[:1000]
         )
     return detail
 

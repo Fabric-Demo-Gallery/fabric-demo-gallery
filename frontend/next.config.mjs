@@ -1,4 +1,7 @@
 /** @type {import('next').NextConfig} */
+import { syncMsalBridge } from "./scripts/sync-msal-bridge.mjs";
+
+syncMsalBridge();
 
 // Guard against shipping a static export that points at localhost. `output: export`
 // bakes NEXT_PUBLIC_BACKEND_URL in at build time, so a production build that forgets
@@ -17,6 +20,21 @@ if (
       "A static export bakes this value in, so the deployed site would call localhost and every " +
       "request would fail. Set NEXT_PUBLIC_BACKEND_URL to the production backend URL before building, " +
       "or pass ALLOW_LOCALHOST_BACKEND=1 to override for local export testing."
+  );
+}
+
+const statsEnabled = process.env.NEXT_PUBLIC_STATS_ENABLED === "1";
+const statsDetailSecret = process.env.NEXT_PUBLIC_STATS_DETAIL_SECRET || "";
+if (isProdBuild && statsEnabled && !statsDetailSecret) {
+  throw new Error(
+    "[build] Usage dashboard builds require NEXT_PUBLIC_STATS_DETAIL_SECRET to show failure messages. " +
+      "Set it to the backend STATS_DETAIL_SECRET at build time for the internal dashboard only."
+  );
+}
+if (isProdBuild && !statsEnabled && statsDetailSecret) {
+  throw new Error(
+    "[build] NEXT_PUBLIC_STATS_DETAIL_SECRET must not be set for a public build. " +
+      "Remove it before building without NEXT_PUBLIC_STATS_ENABLED=1."
   );
 }
 
