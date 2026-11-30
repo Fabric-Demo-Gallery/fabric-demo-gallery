@@ -9,12 +9,19 @@ on:
     paths:
       - "demos/**/notebooks/**"
       - "demos/**/model.bim"
+      - "demos/**/data/*.csv"
       - "tools/notebook_gate.py"
+      - "tools/dashboard_gate.py"
+      - "tools/tests/**"
   push:
     branches: [main]
     paths:
       - "demos/**/notebooks/**"
       - "demos/**/model.bim"
+      - "demos/**/data/*.csv"
+      - "tools/notebook_gate.py"
+      - "tools/dashboard_gate.py"
+      - "tools/tests/**"
   workflow_dispatch: {}
 
 jobs:
@@ -27,3 +34,5 @@ jobs:
           python-version: "3.12"
       - name: Run static medallion-notebook gate
         run: python tools/notebook_gate.py --all
+      - name: Run reporting and CSV regression fixtures
+        run: python -m unittest discover -s tools/tests -p "test_*.py"

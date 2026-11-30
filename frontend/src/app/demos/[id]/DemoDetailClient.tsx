@@ -62,6 +62,8 @@ import type { FluentIcon } from "@fluentui/react-icons";
 import { DEMOS } from "@/lib/demoCatalog";
 import { PRESENTER } from "@/lib/presenterContent";
 import { explainError, classifyAuthError, type AuthError } from "@/lib/errorHelp";
+import { AskFabbyButton } from "@/lib/FabbyProvider";
+import { readDeploymentError } from "@/lib/deploymentErrors";
 
 // Coerce an SSE error payload's `message` into a readable string. The backend
 // usually sends a string, but some failure paths send a nested object (e.g.
@@ -1328,20 +1330,70 @@ export default function DemoDetailPage() {
   const [cleaned, setCleaned] = useState(false);
   // Which delete is pending confirmation (drives the Fluent confirm dialog).
   const [confirmDelete, setConfirmDelete] = useState<null | "full" | "partial">(null);
-  // Non-fatal authorization warning (e.g. the Foundry consent popup failed) - the
-  // deploy continues on backend fallbacks but the reason stays visible.
   const [authWarning, setAuthWarning] = useState<AuthError | null>(null);
   const [reauthBusy, setReauthBusy] = useState(false);
+  const [consentResource, setConsentResource] = useState<string | null>(null);
+  const [consentBusy, setConsentBusy] = useState(false);
+  const consentMountedRef = useRef(true);
+  const consentRequestRef = useRef<{
+    authorize: () => Promise<void>;
+    resolve: (accepted: boolean) => void;
+    reject: (reason: unknown) => void;
+    busy: boolean;
+  } | null>(null);
 
-  // "Try authorization again" inside the warning: clear the per-account
-  // consent-completed flag (so the popup is allowed to re-fire) and run the
-  // consent flow within THIS click's popup-activation window.
+  useEffect(() => {
+    consentMountedRef.current = true;
+    return () => {
+      consentMountedRef.current = false;
+      consentRequestRef.current?.resolve(false);
+      consentRequestRef.current = null;
+    };
+  }, []);
+
+  const requestFoundryConsent = (resource: string, authorize: () => Promise<void>) =>
+    new Promise<boolean>((resolve, reject) => {
+      if (!consentMountedRef.current) {
+        resolve(false);
+        return;
+      }
+      consentRequestRef.current = { authorize, resolve, reject, busy: false };
+      setConsentResource(resource);
+      setConsentBusy(false);
+    });
+
+  const cancelFoundryConsent = () => {
+    consentRequestRef.current?.resolve(false);
+    consentRequestRef.current = null;
+    setConsentResource(null);
+    setConsentBusy(false);
+  };
+
+  const handleContinueAuthorization = async () => {
+    const request = consentRequestRef.current;
+    if (!request || request.busy) return;
+    request.busy = true;
+    setConsentBusy(true);
+    try {
+      await request.authorize();
+      request.resolve(true);
+    } catch (reason) {
+      request.reject(reason);
+    } finally {
+      if (consentRequestRef.current === request) {
+        consentRequestRef.current = null;
+        setConsentResource(null);
+        setConsentBusy(false);
+      }
+    }
+  };
+
   const handleRetryAuthorization = async () => {
     setReauthBusy(true);
     resetFoundryConsent();
     try {
-      await ensureFoundryConsent(); // flag cleared above ⇒ "cached-skip" is impossible here
-      setAuthWarning(null);
+      const consent = await ensureFoundryConsent(requestFoundryConsent);
+      if (consent === "ok") setAuthWarning(null);
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       const friendly: AuthError = classifyAuthError(raw) ?? {
@@ -1811,32 +1863,31 @@ export default function DemoDetailPage() {
       }
     } catch { /* Notification API unavailable (embedded webview) */ }
 
-    // Show the deploying state BEFORE any token/consent awaits. ensureFoundryConsent
-    // below can block for up to ~60s (MSAL waits for a popup that a popup blocker may
-    // have eaten) - with no UI change until then, the click looked dead and users
-    // clicked Deploy again.
     setDeploying(true);
     setError(null);
     setAuthWarning(null);
     setCompleted(false);
     setSteps([]);
 
-    // Fabric + Foundry: pre-acquire the Search + Foundry Agent data-plane consent in
-    // ONE popup, fired NOW within the Deploy click's activation window. Browsers
-    // block popups requested later (after the token awaits below), which is why the
-    // agent step silently fell back to the backend managed identity and 403'd for
-    // users who hadn't consented. Non-fatal: if consent is declined, blocked, or the
-    // tenant rejects the scope, the KB/agent steps degrade to the manual Foundry-portal
-    // finish. A synthetic step keeps the wait visible (and tells the user to look for
-    // the popup, which browsers may hide behind a blocked-popup icon in the URL bar).
-    if (selectedScenario?.id === "fabric-foundry-agent") {
-      setSteps([{
-        name: "foundry_consent",
-        description: "Authorizing Foundry access - approve the sign-in popup if one appears",
-        status: "running",
-      }]);
-      try {
-        const consent = await ensureFoundryConsent();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    currentJobIdRef.current = null;
+    const API = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+
+    try {
+      if (selectedScenario?.id === "fabric-foundry-agent") {
+        setSteps([{
+          name: "foundry_consent",
+          description: "Authorizing Foundry access",
+          status: "running",
+        }]);
+        const consent = await ensureFoundryConsent((resource, authorize) =>
+          controller.signal.aborted ? Promise.resolve(false) : requestFoundryConsent(resource, authorize)
+        );
+        if (consent === "cancelled" || controller.signal.aborted || !consentMountedRef.current) {
+          setSteps([]);
+          return;
+        }
         if (consent === "cached-skip") {
           // A prior consent exists but silent tokens are blocked (CA policy /
           // guest account). The deploy continues on backend fallbacks - but say
@@ -1852,64 +1903,35 @@ export default function DemoDetailPage() {
           recordAuthError(friendly.code, selectedScenario.id);
           setAuthWarning(friendly);
         }
-      } catch (e) {
-        // Surface the failure instead of silently degrading: the deploy continues
-        // (the backend falls back to ARM admin keys / its managed identity for the
-        // KB + agent steps), but the user sees WHY and how to fix it for next time.
-        const raw = e instanceof Error ? e.message : String(e);
-        const friendly: AuthError = classifyAuthError(raw) ?? {
-          code: "foundry_consent_failed",
-          title: "Foundry authorization didn't complete",
-          guidance:
-            "The authorization popup didn't finish. To use your own identity for the AI agent, click Deploy again and approve the popup.",
-          retryable: true,
-        };
-        recordAuthError(friendly.code, selectedScenario.id, { detail: raw });
-        setAuthWarning(friendly);
+        setSteps([]);
       }
-      setSteps([]);
-    }
 
-    // Azure scenarios OTHER than Foundry (e.g. SQL Mirroring) need storage + ARM
-    // tokens. First-time users need interactive consent for BOTH - but two
-    // sequential popups can't work: the first consumes the click's activation
-    // window and the browser blocks the second, failing the deploy until a second
-    // click. Same fix as the Foundry consent: if the ARM token can't be acquired
-    // silently, fire ONE popup now (within this click's activation window) that
-    // consents storage + management together, so every later acquire is silent.
-    if (selectedScenario?.requiresAzure && selectedScenario.id !== "fabric-foundry-agent" && account) {
-      try {
-        const { msalInstance, storageScopes, managementScopes, popupRedirectUri: popupUri } = await import("@/lib/msal");
+      if (selectedScenario?.requiresAzure && selectedScenario.id !== "fabric-foundry-agent" && account) {
         try {
-          await msalInstance.acquireTokenSilent({ scopes: managementScopes, account });
-        } catch {
-          await msalInstance.acquireTokenPopup({
-            scopes: storageScopes,
-            extraScopesToConsent: managementScopes,
-            redirectUri: popupUri,
-          });
+          const { msalInstance, storageScopes, managementScopes, popupRedirectUri: popupUri } = await import("@/lib/msal");
+          try {
+            await msalInstance.acquireTokenSilent({ scopes: managementScopes, account, redirectUri: popupUri });
+          } catch {
+            await msalInstance.acquireTokenPopup({
+              scopes: storageScopes,
+              extraScopesToConsent: managementScopes,
+              redirectUri: popupUri,
+            });
+          }
+        } catch (e) {
+          const raw = e instanceof Error ? e.message : String(e);
+          const friendly = classifyAuthError(raw);
+          recordAuthError(friendly?.code ?? "mgmt_consent_failed", selectedScenario.id, { detail: raw, stage: "deploy" });
+          setError(
+            friendly
+              ? `${friendly.title}. ${friendly.guidance}`
+              : "Azure authorization didn't complete - this scenario provisions Azure resources. Click Deploy again and approve the permission popup."
+          );
+          setDeploying(false);
+          return;
         }
-      } catch (e) {
-        // Fail fast with clear guidance - this scenario cannot run without ARM.
-        const raw = e instanceof Error ? e.message : String(e);
-        const friendly = classifyAuthError(raw);
-        recordAuthError(friendly?.code ?? "mgmt_consent_failed", selectedScenario.id, { detail: raw, stage: "deploy" });
-        setError(
-          friendly
-            ? `${friendly.title}. ${friendly.guidance}`
-            : "Azure authorization didn't complete - this scenario provisions Azure resources. Click Deploy again and approve the permission popup."
-        );
-        setDeploying(false);
-        return;
       }
-    }
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    const API = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
-
-    try {
       let fabricToken = "";
       let storageToken = "";
       let oneLakeToken = "";
@@ -1930,7 +1952,7 @@ export default function DemoDetailPage() {
         fabricToken = await getFabricToken({ forceRefresh: true, allowRedirect: false });
         storageToken = await getStorageToken({ forceRefresh: true, allowRedirect: false });
         try {
-          const res = await msalInstance.acquireTokenSilent({ scopes: oneLakeScopes, account, forceRefresh: true });
+          const res = await msalInstance.acquireTokenSilent({ scopes: oneLakeScopes, account, forceRefresh: true, redirectUri: popupRedirectUri });
           oneLakeToken = res.accessToken;
         } catch {
           try {
@@ -2014,18 +2036,7 @@ export default function DemoDetailPage() {
       });
 
       if (!createResp.ok) {
-        let errorMsg = `Deployment failed (${createResp.status})`;
-        try {
-          const errData = await createResp.json();
-          // `detail`/`message` may be a string OR a structured object/array
-          // (e.g. a FastAPI 422 validation error). Coerce so the real reason is
-          // shown instead of "[object Object]".
-          errorMsg = coerceErrorMessage(errData.detail ?? errData.message ?? errData, errorMsg);
-        } catch {
-          const text = await createResp.text();
-          errorMsg = text.slice(0, 300) || errorMsg;
-        }
-        setError(errorMsg);
+        setError(await readDeploymentError(createResp));
         setDeploying(false);
         return;
       }
@@ -2173,6 +2184,9 @@ export default function DemoDetailPage() {
         setError("Lost connection to the deployment server after several retries. The deploy may still be running - check the Monitoring page.");
       }
     } catch (e: unknown) {
+      setSteps((previous) => previous.map((step) =>
+        step.name === "foundry_consent" && step.status === "running" ? { ...step, status: "failed" as const } : step
+      ));
       if (e instanceof DOMException && e.name === "AbortError") {
         setError("Deployment stopped by user. The workspace may be partially created.");
       } else {
@@ -2200,6 +2214,7 @@ export default function DemoDetailPage() {
   };
 
   const handleStop = () => {
+    cancelFoundryConsent();
     // Cancel the backend job first (fire-and-forget)
     if (currentJobIdRef.current && account) {
       const jobId = currentJobIdRef.current;
@@ -3813,10 +3828,11 @@ export default function DemoDetailPage() {
                       <MessageBarBody>
                         <MessageBarTitle>{authWarning.title}</MessageBarTitle>
                         {authWarning.guidance} The deployment continued with backend credentials - if the knowledge-base or agent steps were skipped, re-authorize below and deploy again.
+                        <AskFabbyButton error={authWarning.guidance} />
                       </MessageBarBody>
                       <MessageBarActions>
                         <Button size="small" onClick={handleRetryAuthorization} disabled={reauthBusy || deploying}>
-                          {reauthBusy ? "Waiting for popup…" : "Try authorization again"}
+                          {reauthBusy ? "Authorizing..." : "Try authorization again"}
                         </Button>
                       </MessageBarActions>
                     </MessageBar>
@@ -3833,6 +3849,7 @@ export default function DemoDetailPage() {
                             {friendly.guidance}
                           </MessageBarBody>
                         </MessageBar>
+                        <AskFabbyButton error={error} />
                         {error && error.trim() !== friendly.guidance.trim() && (
                           <details style={{ marginBottom: 12 }}>
                             <summary style={{ cursor: "pointer", fontSize: 12, color: "#8b949e" }}>
@@ -3896,8 +3913,27 @@ export default function DemoDetailPage() {
     </div>
 
     {/* ── Fullscreen data preview modal ───────────────────────────────── */}
-    {/* Delete-confirmation dialog - replaces the native confirm() so it's
-        styled, focus-trapped, and screen-reader friendly. */}
+    <Dialog open={consentResource !== null} onOpenChange={(_, data) => { if (!data.open && !consentBusy) cancelFoundryConsent(); }}>
+      <DialogSurface style={{ width: "min(480px, calc(100vw - 32px))" }}>
+        <DialogBody>
+          <DialogTitle>Authorize {consentResource}</DialogTitle>
+          <DialogContent>
+            {consentBusy
+              ? <Spinner size="small" label="Waiting for Microsoft sign-in" />
+              : "Account permission is required for this service."}
+          </DialogContent>
+          <DialogActions>
+            <Button appearance="secondary" disabled={consentBusy} onClick={cancelFoundryConsent}>
+              Cancel
+            </Button>
+            <Button appearance="primary" icon={<OpenRegular />} disabled={consentBusy} onClick={handleContinueAuthorization}>
+              Continue
+            </Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+
     <Dialog open={confirmDelete !== null} onOpenChange={(_, d) => { if (!d.open) setConfirmDelete(null); }}>
       <DialogSurface>
         <DialogBody>

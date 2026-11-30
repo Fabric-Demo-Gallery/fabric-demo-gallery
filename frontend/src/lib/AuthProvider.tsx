@@ -24,6 +24,9 @@ const IS_DEV_MODE = !process.env.NEXT_PUBLIC_AZURE_CLIENT_ID;
 // doesn't expire mid-deploy.
 type TokenOptions = { interactive?: boolean; allowRedirect?: boolean; forceRefresh?: boolean };
 
+type ConsentPrompt = (resource: string, authorize: () => Promise<void>) => Promise<boolean>;
+type FoundryConsentResult = "ok" | "cached-skip" | "cancelled";
+
 const DEV_ACCOUNT = {
   homeAccountId: "dev-local",
   environment: "local",
@@ -45,12 +48,7 @@ interface AuthState {
   getSearchToken: (options?: TokenOptions) => Promise<string>;
   getAgentToken: (options?: TokenOptions) => Promise<string>;
   getKustoToken: () => Promise<string>;
-  /** Pre-consent the Foundry data-plane resources (Search + Agent) in one popup.
-   * Resolves "ok" when tokens are silently available or consent just completed;
-   * "cached-skip" when a prior consent exists but silent acquisition is blocked
-   * (CA policies / guest accounts) - the deploy proceeds on backend fallbacks and
-   * the UI should offer the re-authorize action. */
-  ensureFoundryConsent: () => Promise<"ok" | "cached-skip">;
+  ensureFoundryConsent: (requestConsent: ConsentPrompt) => Promise<FoundryConsentResult>;
   /** Clear the per-account "consent completed" flag so the next deploy re-runs the
    * consent popup - escape hatch for tenants whose CA policies block silent tokens
    * (they'd otherwise be stuck in degraded agent deploys forever). */
@@ -153,6 +151,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const result = await msalInstance.acquireTokenSilent({
           scopes,
           account,
+          redirectUri: popupRedirectUri,
           forceRefresh: options?.forceRefresh,
         });
         return result.accessToken;
@@ -218,52 +217,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [getToken]
   );
 
-  // Pre-acquire the Foundry data-plane consent (Azure AI Search + Foundry Agent)
-  // in ONE popup, tied to a fresh user gesture. Browsers only allow a popup
-  // within the activation window of a click, so requesting these late in the
-  // deploy flow (after several awaits) gets the popup blocked - which is why the
-  // knowledge-base + agent steps silently skipped. Calling this first, straight
-  // off the Deploy click, fires a single consent popup covering BOTH resources;
-  // the deploy then reads each token silently with no further popup.
-  const ensureFoundryConsent = useCallback(async (): Promise<"ok" | "cached-skip"> => {
+  const ensureFoundryConsent = useCallback(async (requestConsent: ConsentPrompt): Promise<FoundryConsentResult> => {
     if (IS_DEV_MODE || !account) return "ok";
-    // Remember a completed consent per account. Some tenants grant the consent
-    // but still refuse SILENT ai.azure.com tokens afterwards (CA policies,
-    // guest accounts). Gating the popup on silent-acquire alone then re-prompts
-    // on EVERY deploy - and each popup burns the click's activation window, so
-    // any later token popup in the deploy gets blocked and escalates to a
-    // full-page redirect that kills the deploy UI.
     const consentKey = `foundry_consent_${account.homeAccountId}`;
-    try {
-      // Already consented (e.g. a prior deploy)? Gate on the AGENT scope - it's the
-      // one that actually blocks agent creation, and it's granted together with
-      // Search in the popup below, so a missing agent scope must re-trigger consent.
-      await msalInstance.acquireTokenSilent({ scopes: agentScopes, account });
-      localStorage.setItem(consentKey, "1");
-      return "ok";
-    } catch {
-      // Silent failed - but if this account already completed the consent popup
-      // once, don't re-prompt: the deploy degrades the KB/agent steps to manual
-      // follow-ups instead (by design), which beats a popup storm. Report it so
-      // the UI can surface the re-authorize action (otherwise the user has no
-      // visible path out of the degraded mode).
-      if (localStorage.getItem(consentKey) === "1") return "cached-skip";
-      // One interactive consent covering EVERY resource the deploy needs: Search
-      // (primary token) + Foundry Agent + Storage + ARM via extraScopesToConsent.
-      // First-time users previously consented only Search+Agent here, so the
-      // storage/management tokens later in the deploy still needed interaction -
-      // but the click's popup-activation window was already spent, the second
-      // popup got blocked, and the deploy died with a cryptic auth error that
-      // looked like it needed a refresh/re-sign-in. Consenting everything in
-      // this one popup makes every later acquire silent.
-      await msalInstance.acquireTokenPopup({
-        scopes: searchScopes,
-        extraScopesToConsent: [...agentScopes, ...storageScopes, ...managementScopes],
-        redirectUri: popupRedirectUri,
-      });
-      localStorage.setItem(consentKey, "1");
-      return "ok";
+    const consented = localStorage.getItem(consentKey) === "1";
+    let cachedSkip = false;
+    for (const resource of [
+      { name: "Azure Storage", scopes: storageScopes, optional: false },
+      { name: "Azure Resource Manager", scopes: managementScopes, optional: false },
+      { name: "Azure AI Search", scopes: searchScopes, optional: true },
+      { name: "Foundry Agent Service", scopes: agentScopes, optional: true },
+    ]) {
+      try {
+        await msalInstance.acquireTokenSilent({ scopes: resource.scopes, account, redirectUri: popupRedirectUri });
+      } catch {
+        if (resource.optional && consented) {
+          cachedSkip = true;
+          continue;
+        }
+        const accepted = await requestConsent(resource.name, async () => {
+          await msalInstance.acquireTokenPopup({ scopes: resource.scopes, account, redirectUri: popupRedirectUri });
+        });
+        if (!accepted) return "cancelled";
+      }
     }
+    if (cachedSkip) return "cached-skip";
+    localStorage.setItem(consentKey, "1");
+    return "ok";
   }, [account]);
 
   const resetFoundryConsent = useCallback(() => {

@@ -11,7 +11,8 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
 from app.config import get_settings
-from app.routers import agent_packs, azure, demos, deploy, jobs, stats, stream, workspaces
+from app.job_store import job_store
+from app.routers import agent_packs, authoring, azure, demos, deploy, fabby, jobs, stats, stream, workspaces
 
 # ── File logging ─────────────────────────────────────────────────────────────
 _log_file = os.path.join(os.path.dirname(__file__), "..", "app.log")
@@ -30,7 +31,14 @@ limiter = Limiter(key_func=get_remote_address)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    job_store.persist_recovered_jobs()
+    authoring_settings = get_settings()
+    try:
+        await authoring.startup(authoring_settings)
+    except Exception as error:
+        logging.getLogger("app").error("Authoring startup unavailable (%s). Existing gallery routes remain available.", type(error).__name__)
     yield
+    await authoring.shutdown()
 
 
 _is_production = os.getenv("WEBSITE_SITE_NAME") is not None  # Azure App Service sets this
@@ -84,6 +92,8 @@ app.include_router(jobs.router)
 app.include_router(agent_packs.router)
 app.include_router(stream.router)
 app.include_router(stats.router)
+app.include_router(fabby.router)
+app.include_router(authoring.router)
 
 
 @app.get("/api/health")

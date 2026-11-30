@@ -6,14 +6,20 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test:fabby": "node --test tests/fabby.test.cjs",
+    "test:auth": "node --test tests/auth-bridge.test.cjs",
+    "test:deployment-errors": "node --test tests/deployment-errors.test.cjs",
+    "test:authoring": "node --test tests/authoring.test.cjs"
   },
   "dependencies": {
     "@azure/msal-browser": "^5.10.0",
     "@azure/msal-react": "^5.4.0",
+    "@dagrejs/dagre": "^3.1.1",
     "@fluentui/react-components": "^9.73.8",
     "@fluentui/react-icons": "^2.0.326",
-    "next": "^15.3.0",
+    "@xyflow/react": "^12.12.0",
+    "next": "^15.5.27",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
@@ -26,8 +32,11 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "eslint": "^8.57.1",
-    "eslint-config-next": "^15.5.18",
+    "eslint-config-next": "^15.5.27",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.7.0"
+  },
+  "overrides": {
+    "postcss": "8.5.28"
   }
 }

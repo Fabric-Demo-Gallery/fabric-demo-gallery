@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect } from "react";
+import { AskFabbyButton } from "@/lib/FabbyProvider";
 
 // App Router error boundary. Catches render/runtime errors on any route and shows
 // a branded recovery screen with retry + a way back, instead of a blank page.
@@ -80,6 +81,7 @@ export default function Error({
           Back to the gallery
         </Link>
       </div>
+      <AskFabbyButton error={error.message} />
     </div>
   );
 }

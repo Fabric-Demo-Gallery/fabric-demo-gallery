@@ -1,11 +1,14 @@
 <!DOCTYPE html>
 <html>
-<head><title>Signing in...</title></head>
+<head>
+  <meta charset="utf-8" />
+  <meta name="robots" content="noindex" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Completing sign-in...</title>
+  <script src="/auth-bridge/msal-redirect-bridge.min.js" defer></script>
+  <script src="/auth-bridge.js" defer></script>
+</head>
 <body>
-<script>
-// This page is used as the popup redirect URI for MSAL.
-// It just needs to exist so MSAL can read the auth response from the URL.
-// MSAL in the parent window will close this popup automatically.
-</script>
+<p id="auth-status" role="status">Completing sign-in... keep this window open.</p>
 </body>
 </html>
