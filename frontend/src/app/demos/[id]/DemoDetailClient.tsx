@@ -365,6 +365,16 @@ const FABRICIQ_QUERIES: Record<string, { q: string; expect: string; hint: string
   ],
 };
 
+// Fabric IQ - story questions over the static traceability entities (seal-lot recall). Answers are
+// printed by demos/manufacturing-qc/fabriciq/_build_iq.py; 3 relationships = Medium-hard, 4+ = Hard.
+const FABRICIQ_STORY_QUERIES: Record<string, (typeof FABRICIQ_QUERIES)[string]> = {
+  "manufacturing-qc": [
+    { level: "Hard", q: "Which supplier provided the material lot with material type Seal that was consumed by the production batch that built serial unit VQ-002854?", expect: "Fabrikam Elastomers (seal lot SEAL-0065)", hint: "SerialUnit → ProductionBatch ← LotConsumption → MaterialLot (→ Material type=Seal) → Supplier" },
+    { level: "Medium-hard", q: "How many serial units were built in production batches that consumed seal lot SEAL-0065?", expect: "29 serial units", hint: "MaterialLot (SEAL-0065) ← LotConsumption → ProductionBatch ← SerialUnit, count" },
+    { level: "Hard", q: "What are the names of the customers that received serial units built from seal lot SEAL-0065?", expect: "3 customers: Fourth Coffee Machines, Lamna Hydraulics, Relecloud Cooling", hint: "MaterialLot (SEAL-0065) ← LotConsumption → ProductionBatch ← SerialUnit → Shipment → Customer, distinct" },
+  ],
+};
+
 // One row of the Fabric IQ query cheat-sheet (shared by the configure + progress
 // sidebar blocks). Shows the Qn label, a difficulty badge, the question, and the
 // verified expected answer.
@@ -379,6 +389,26 @@ function FabricIqQueryRow({ item, i }: { item: { q: string; expect: string; leve
       <span style={{ fontSize: 12, color: "#e6edf3", lineHeight: "16px" }}>{item.q}</span>
       <Caption1 style={{ display: "block", color: "#3fb68b", marginTop: 2 }}>✓ {item.expect}</Caption1>
     </div>
+  );
+}
+
+// Story questions below the comparison questions in both sidebar blocks; numbering continues.
+function FabricIqStoryQuestions({ id }: { id: string }) {
+  const items = FABRICIQ_STORY_QUERIES[id];
+  if (!items) return null;
+  return (
+    <>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "#e6edf3", marginTop: 14, marginBottom: 4 }}>
+        Story questions
+      </div>
+      <Caption1 style={{ display: "block", color: "#8b949e", marginBottom: 10 }}>
+        A customer reports a leaking Valve-Q. Trace it back to its seal lot and supplier, then forward to
+        every customer that received units built from that lot.
+      </Caption1>
+      {items.map((item, i) => (
+        <FabricIqQueryRow key={i} item={item} i={FABRICIQ_QUERIES[id].length + i} />
+      ))}
+    </>
   );
 }
 
@@ -3580,6 +3610,7 @@ export default function DemoDetailPage() {
                       {FABRICIQ_QUERIES[id].map((item, i) => (
                         <FabricIqQueryRow key={i} item={item} i={i} />
                       ))}
+                      <FabricIqStoryQuestions id={id} />
                     </div>
                   )}
 
@@ -3656,6 +3687,7 @@ export default function DemoDetailPage() {
                       {FABRICIQ_QUERIES[id].map((item, i) => (
                         <FabricIqQueryRow key={i} item={item} i={i} />
                       ))}
+                      <FabricIqStoryQuestions id={id} />
                     </div>
                   )}
 
